@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal, Sequence
 
 Algorithm = Literal["page", "multi_genus", "none"]
-OutputFormat = Literal["rotation_system", "drawing", "3D"]
+OutputFormat = Literal["rotation_system", "faces", "drawing", "3D"]
 
 
 class GraphGenusError(RuntimeError):
@@ -73,8 +73,9 @@ def embed(
       ``"page"`` is especially fast for high girth graphs and scales well in general too.
       ``"multi_genus"`` is included with permission from Gunnar Brinkmann, is faster for some graph families, and uses less resources, but handles at most 128 vertices and 512 undirected edges.
       ``"none"`` treats ``adjacency_list`` as an already chosen rotation system.
-    - ``output_format`` -- ``"rotation_system"`` (default), ``"drawing"`` for
-      TikZ/LaTeX output from ``planar_draw``, or ``"3D"`` for OBJ output.
+    - ``output_format`` -- ``"rotation_system"`` (default), ``"faces"`` for
+      the facial walks, ``"drawing"`` for TikZ/LaTeX output from
+      ``planar_draw``, or ``"3D"`` for OBJ output.
     - ``low_memory`` -- true to run the low memory version of the algorithm if available. Might be slow but can make running on larger graphs possible.
     - ``genus_lower_bound`` -- optional nonnegative integer for either PAGE mode.
       PAGE skips genera below this bound. Supply it only when you know the
@@ -83,7 +84,9 @@ def embed(
     OUTPUT:
 
     A pair ``(genus, artifact)``.  For ``"rotation_system"``, the artifact is a
-    list of cyclically ordered neighbor lists.  For ``"drawing"``, it is the
+    list of cyclically ordered neighbor lists.  For ``"faces"``, it is the
+    list of facial walks, each starting and ending at the same vertex as in
+    PAGE's output.  For ``"drawing"``, it is the
     TikZ/LaTeX string emitted by ``planar_draw``.  For ``"3D"``, it is the OBJ
     file text emitted by ``planar_draw``.
     """
@@ -110,6 +113,8 @@ def embed(
 
     if output_format == "rotation_system":
         return genus, rotation_system
+    if output_format == "faces":
+        return genus, _facial_walks(rotation_system)
     if output_format == "drawing":
         return genus, _run_planar_draw(rotation_system)
     return genus, _run_planar_draw_obj(rotation_system)
@@ -178,6 +183,59 @@ def genus_from_rotation(rotation_system: Sequence[Sequence[int]]) -> int:
     return two_g // 2
 
 
+def is_polyhedral(faces: Sequence[Sequence[int]]) -> bool:
+    """Return whether the facial walks of an embedding make it polyhedral.
+
+    An embedding is polyhedral if every facial walk is a cycle and the
+    boundaries of any two distinct faces are disjoint or meet in a single
+    vertex or a single edge.  ``faces`` lists the facial walks of one
+    embedding, for example as returned by ``embed`` with
+    ``output_format="faces"``.  A walk may repeat its first vertex at the end.
+    """
+
+    cycles: list[list[int]] = []
+    for face in faces:
+        cycle = list(face)
+        if len(cycle) > 1 and cycle[0] == cycle[-1]:
+            cycle.pop()
+        if len(cycle) < 3 or len(set(cycle)) != len(cycle):
+            return False
+        cycles.append(cycle)
+
+    vertices = [set(cycle) for cycle in cycles]
+    edges = [{frozenset(e) for e in zip(cycle, cycle[1:] + cycle[:1])} for cycle in cycles]
+    for i in range(len(cycles)):
+        for j in range(i + 1, len(cycles)):
+            common = vertices[i] & vertices[j]
+            if len(common) > 2:
+                return False
+            if len(common) == 2 and frozenset(common) not in edges[i] & edges[j]:
+                return False
+    return True
+
+
+def _facial_walks(rotation: list[list[int]]) -> list[list[int]]:
+    # Enter a vertex from a neighbor and leave to the next neighbor in its
+    # rotation, starting at each vertex in turn, as PAGE prints its faces.
+    # The isolated vertex has one face and no dart from which to trace it.
+    walks: list[list[int]] = [[0]] if rotation == [[]] else []
+    seen: set[tuple[int, int]] = set()
+    for start, neighbors in enumerate(rotation):
+        for first in neighbors:
+            dart = (start, first)
+            if dart in seen:
+                continue
+            walk = [start]
+            while dart not in seen:
+                seen.add(dart)
+                tail, head = dart
+                walk.append(head)
+                following = rotation[head]
+                dart = (head, following[(following.index(tail) + 1) % len(following)])
+            walks.append(walk)
+    return walks
+
+
 def _validate_adjacency_list(
     adjacency_list: Sequence[Sequence[int]],
 ) -> list[list[int]]:
@@ -223,8 +281,10 @@ def _normalize_algorithm(algorithm: str) -> Algorithm:
 
 def _normalize_output_format(output_format: str) -> OutputFormat:
     normalized = "3D" if output_format.lower() == "3d" else output_format
-    if normalized not in {"rotation_system", "drawing", "3D"}:
-        raise ValueError("output_format must be 'rotation_system', 'drawing', or '3D'")
+    if normalized not in {"rotation_system", "faces", "drawing", "3D"}:
+        raise ValueError(
+            "output_format must be 'rotation_system', 'faces', 'drawing', or '3D'"
+        )
     return normalized  # type: ignore[return-value]
 
 

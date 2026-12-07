@@ -93,6 +93,37 @@ class GraphGenusPackageTests(unittest.TestCase):
         self.assertEqual(genus, 0)
         self.assertEqual(len(rotation), 4)
 
+    def test_faces_output(self):
+        genus, faces = gg.embed(
+            [[1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1]],
+            algorithm="none", output_format="faces",
+        )
+        self.assertEqual(genus, 0)
+        self.assertEqual(sorted(map(sorted, faces)),
+                         [[0, 0, 1, 2], [0, 0, 1, 3], [0, 0, 2, 3], [1, 1, 2, 3]])
+        genus, faces = gg.embed(K33, output_format="faces")
+        self.assertEqual((genus, len(faces), sum(len(face) - 1 for face in faces)), (1, 3, 18))
+        self.assertTrue(all(face[0] == face[-1] for face in faces))
+        self.assertEqual(gg.embed([[]], algorithm="none", output_format="faces"), (0, [[0]]))
+        self.assertEqual(gg.embed([[1], [0]], algorithm="none", output_format="faces"),
+                         (0, [[0, 1, 0]]))
+
+    def test_is_polyhedral(self):
+        prism = [[1, 2, 3], [0, 2, 4], [0, 1, 5], [0, 4, 5], [1, 3, 5], [2, 3, 4]]
+        petersen = [[1, 4, 5], [0, 2, 6], [1, 3, 7], [2, 4, 8], [0, 3, 9],
+                    [0, 7, 8], [1, 8, 9], [2, 5, 9], [3, 5, 6], [4, 6, 7]]
+        for graph, genus, polyhedral in ((K4, 0, True), (prism, 0, True),
+                                         (K33, 1, False), (petersen, 1, False)):
+            with self.subTest(graph=graph):
+                result = gg.embed(graph, output_format="faces")
+                self.assertEqual(result[0], genus)
+                self.assertEqual(gg.is_polyhedral(result[1]), polyhedral)
+        # Two faces meeting in exactly one common edge, then in two vertices
+        # that are not the ends of a common edge, then a walk through a vertex twice.
+        self.assertTrue(gg.is_polyhedral([[0, 1, 2, 0], [1, 0, 3, 1]]))
+        self.assertFalse(gg.is_polyhedral([[0, 1, 2, 3, 0], [0, 4, 2, 5, 0]]))
+        self.assertFalse(gg.is_polyhedral([[0, 1, 2, 0, 3, 4, 0]]))
+
     def test_drawing_and_obj_outputs(self):
         self.assertIn("\\begin{tikzpicture}", gg.embed(K4, output_format="drawing")[1])
         self.assertTrue(gg.embed(K33, output_format="3D")[1].startswith("#"))  # type: ignore
